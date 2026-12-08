@@ -1,6 +1,7 @@
 
 import Link from "next/link";
 import { Suspense } from "react";
+import { ModuleLoader } from "@/app/module-loader";
 import { DeclaracionDetail } from "@/app/(sistema)/declaraciones/[id]/declaracion-detail";
 
 type PageProps = {
@@ -42,7 +43,7 @@ async function ContenidoDeclaracion({
 
       <div className="mx-auto max-w-[1440px] px-5 py-6 sm:px-8 sm:py-8 lg:px-10">
         <section className="overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-slate-200/80">
-          <DeclaracionDetail id={id} />
+          <DeclaracionDetail key={id} id={id} />
         </section>
       </div>
     </>
@@ -54,11 +55,7 @@ export default function DeclaracionDetallePage({
 }: PageProps) {
   return (
     <Suspense
-      fallback={
-        <div className="mx-auto max-w-[1440px] px-5 py-6 text-sm text-slate-500">
-          Cargando declaración...
-        </div>
-      }
+      fallback={<ModuleLoader message="Cargando declaración…" />}
     >
       <ContenidoDeclaracion params={params} />
     </Suspense>

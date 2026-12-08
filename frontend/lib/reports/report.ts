@@ -1,5 +1,8 @@
 import { isValidIsoDate, DECLARATION_TYPE_LABELS, isDeclarationType } from "../records/contracts.ts";
+import { recordCalendarDay as receiptDay } from "../records/calendar-day.ts";
 import { hasPermission, type AppRole } from "../auth/authorization.ts";
+
+export { receiptDay };
 
 export type ReportFilters = { desde: string; hasta: string };
 export type ReportRow = {
@@ -56,14 +59,6 @@ function isoDay(ms: number): string { return new Date(ms).toISOString().slice(0,
 export function previousPeriod(filters: ReportFilters) {
   const duration = Date.parse(filters.hasta) - Date.parse(filters.desde) + DAY;
   return { desde: isoDay(Date.parse(filters.desde) - duration), hasta: isoDay(Date.parse(filters.desde) - DAY) };
-}
-
-/** fecha_recepcion se maneja como fecha de calendario; no desplazar medianoche por zona horaria. */
-export function receiptDay(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  if (!/^\d{4}-\d{2}-\d{2}(?:$|[ T](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?Z?$)/.test(value)) return null;
-  const day = value.slice(0, 10);
-  return isValidIsoDate(day) ? day : null;
 }
 
 function countBy(rows: ReportRow[], field: "estado" | "tipo"): Count[] {

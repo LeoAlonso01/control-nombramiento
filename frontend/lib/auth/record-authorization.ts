@@ -3,7 +3,7 @@ import {
   type AppRole,
   type AuthorizationResource,
 } from "./authorization.ts";
-import { canTransitionExpediente, EXPEDIENTE_STATES, type ExpedienteState } from "../records/workflow.ts";
+import { canTransitionExpediente, isExpedienteState, type ExpedienteState } from "../records/workflow.ts";
 
 export type RecordOperation =
   | "read"
@@ -28,10 +28,6 @@ export type RecordAuthorizationResult =
   | { allowed: false; reason: "unauthenticated" | "forbidden" | "missing_record" | "invalid_state" | "final_state" | "unavailable" };
 
 const FINAL_STATES = new Set<ExpedienteState>(["confirmado", "rechazado"]);
-
-function isExpedienteState(value: unknown): value is ExpedienteState {
-  return typeof value === "string" && (EXPEDIENTE_STATES as readonly string[]).includes(value);
-}
 
 function actionFor(operation: RecordOperation) {
   return operation;

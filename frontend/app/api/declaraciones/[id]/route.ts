@@ -156,6 +156,7 @@ const DECLARACION_EDITABLE_FIELDS = [
   "fecha_recepcion",
   "periodo_correspondiente",
   "observaciones",
+  "estado_proceso",
 ] as const;
 
 type EditableField =
@@ -224,10 +225,33 @@ export async function PATCH(
       );
     }
 
+    let body: unknown;
+
+    try {
+      body = await request.json();
+    } catch {
+      return noStoreJson(
+        { error: "El cuerpo de la petición no es JSON válido." },
+        400,
+      );
+    }
+
+    if (!isPlainObject(body)) {
+      return noStoreJson(
+        { error: "Se esperaba un objeto JSON." },
+        400,
+      );
+    }
+
+    const confirming = Object.hasOwn(body, "estado_proceso");
+    if (confirming && body.estado_proceso !== "confirmado") {
+      return noStoreJson({ error: "El único cambio de estado disponible es confirmar la declaración." }, 400);
+    }
+
     const authz = await authorizeRecordOperation(
       sessionContext.session,
       "declaraciones",
-      "correct",
+      confirming ? "confirm" : "correct",
       id,
       async (recordId) => {
         try {
@@ -270,7 +294,7 @@ export async function PATCH(
 
         case "forbidden":
           return noStoreJson(
-            { error: "No tienes permiso para editar declaraciones." },
+            { error: confirming ? "No tienes permiso para confirmar declaraciones." : "No tienes permiso para editar declaraciones." },
             403,
           );
 
@@ -304,24 +328,6 @@ export async function PATCH(
             503,
           );
       }
-    }
-
-    let body: unknown;
-
-    try {
-      body = await request.json();
-    } catch {
-      return noStoreJson(
-        { error: "El cuerpo de la petición no es JSON válido." },
-        400,
-      );
-    }
-
-    if (!isPlainObject(body)) {
-      return noStoreJson(
-        { error: "Se esperaba un objeto JSON." },
-        400,
-      );
     }
 
     const keys = Object.keys(body);

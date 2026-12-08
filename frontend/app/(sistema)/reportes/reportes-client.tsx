@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { BarChart3, Download, Lightbulb, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PendingSkeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { DataState } from "@/components/data-state";
 import type { Count, Report, ReportFilters } from "@/lib/reports/report";
@@ -104,11 +105,10 @@ export function ReportesClient({ initialFilters }: { initialFilters: ReportFilte
         <section aria-labelledby="report-distribution"><h2 id="report-distribution" className="mb-3 text-base font-semibold">Distribución por tipo y estado</h2><div className="grid gap-4 xl:grid-cols-3"><Panel title="Clase de documento"><Distribution caption="Distribución por clase de documento" total={report.total} rows={[{ label: "Nombramientos", count: report.nombramientos }, { label: "Declaraciones", count: report.declaraciones }]} /></Panel><Panel title="Tipo de declaración"><Distribution caption="Tipos, solo sobre el total de declaraciones" total={report.declaraciones} rows={report.types} /></Panel><Panel title="Estado actual"><Distribution caption="Estados actuales, sin mezclar estado OCR" total={report.total} rows={report.states} /></Panel></div></section>
         <Panel title="Generación de reportes" icon={<Download aria-hidden="true" className="size-4 text-[#a82732]" />}>
           <p className="text-sm text-slate-600">Los archivos usan los mismos datos y filtros aplicados en esta pantalla. El Excel incluye detalle técnico sin datos personales; el PDF incluye el resumen y las gráficas.</p>
-          <div className="mt-4 flex flex-wrap gap-3">{(["xlsx", "pdf"] as const).map(format => <Button key={format} variant="outline" disabled={!report.total || !!exporting || pendingFilters} onClick={() => download(format)} className="h-10 rounded-md px-4"><Download aria-hidden="true" className="size-4" />{exporting === format ? "Generando…" : format === "xlsx" ? "Descargar Excel" : "Descargar PDF"}</Button>)}</div>
+          <div className="mt-4 flex flex-wrap gap-3">{(["xlsx", "pdf"] as const).map(format => <Button key={format} variant="outline" disabled={!report.total || !!exporting || pendingFilters} onClick={() => download(format)} className="h-10 rounded-md px-4">{exporting === format ? <PendingSkeleton message="Generando archivo…" /> : <><Download aria-hidden="true" className="size-4" />{format === "xlsx" ? "Descargar Excel" : "Descargar PDF"}</>}</Button>)}</div>
           {!report.total && <p className="mt-2 text-xs text-slate-500">Se necesita al menos un expediente en el periodo para exportar.</p>}
           {pendingFilters && <p className="mt-2 text-xs text-slate-500">Aplica los nuevos filtros antes de exportar.</p>}
           {exportError && <p role="alert" className="mt-3 text-sm text-red-700">{exportError}</p>}
-          <p role="status" className="sr-only">{exporting ? "Generando archivo" : ""}</p>
         </Panel>
         <p className="text-xs leading-5 text-slate-500">{REPORT_METHOD}</p>
       </>}

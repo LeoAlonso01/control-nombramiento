@@ -2,8 +2,9 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, LoaderCircle, LockKeyhole } from "lucide-react";
+import { Eye, EyeOff, LockKeyhole } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PendingSkeleton } from "@/components/ui/skeleton";
 import {
   canSubmitCredentials,
   createLoginRequest,
@@ -144,7 +145,7 @@ export function LoginForm() {
         className="h-11 w-full rounded-md bg-[#a82732] px-4 text-sm font-semibold text-white hover:bg-[#8e202a] focus-visible:ring-2 focus-visible:ring-red-800 focus-visible:ring-offset-2"
       >
         {isSubmitting ? (
-          <><LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> Verificando acceso…</>
+          <PendingSkeleton message="Verificando acceso…" />
         ) : (
           <><LockKeyhole aria-hidden="true" className="size-4" /> Iniciar sesión</>
         )}

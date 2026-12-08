@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { getServerSession } from "@/lib/auth/server";
 import { POCKETBASE_AUTH_COOKIE_NAME } from "@/lib/pocketbase/server";
 import { AppShell } from "@/app/app-shell";
+import { ModuleLoader } from "@/app/module-loader";
 
 function SessionUnavailable() {
   return (
@@ -37,7 +38,7 @@ async function ProtectedContent({ children }: { children: ReactNode }) {
 
 export function ProtectedWorkspace({ children }: { children: ReactNode }) {
   return (
-    <Suspense fallback={<main className="flex min-h-screen items-center justify-center bg-[#f7f8fa] text-sm text-slate-600">Verificando sesión…</main>}>
+    <Suspense fallback={<main className="min-h-screen bg-[#f7f8fa]"><ModuleLoader message="Verificando sesión…" /></main>}>
       <ProtectedContent>{children}</ProtectedContent>
     </Suspense>
   );

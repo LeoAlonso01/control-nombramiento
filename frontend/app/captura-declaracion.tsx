@@ -6,17 +6,18 @@ import {
   ArrowLeft,
   CheckCircle2,
   FileText,
-  LoaderCircle,
   RotateCcw,
   Upload,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PendingSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { MAX_DOCUMENT_SIZE } from "@/lib/files/document-validation";
+import { MAX_DECLARATION_UPLOAD_SIZE } from "@/lib/files/document-validation";
 import {
   DECLARATION_TYPE_LABELS,
   DECLARATION_TYPES,
+  isDeclarationType,
   type DeclarationType,
 } from "@/lib/records/contracts";
 
@@ -59,6 +60,29 @@ const FIELD_DEFINITIONS = [
   { key: "fecha_recepcion", label: "Fecha de recepción", type: "date" },
 ] as const;
 
+function DeclarationExtractionSkeleton({ isSlow, onCancel }: { isSlow: boolean; onCancel: () => void }) {
+  return (
+    <section className="mt-4 space-y-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div role="status" className="text-sm">
+          <p className="font-medium text-slate-900">Analizando la constancia…</p>
+          <p className="mt-1 text-slate-600">Estamos identificando los datos de la declaración.</p>
+          {isSlow && <p className="mt-2 text-amber-800">El análisis está tardando más de lo habitual. Puedes cancelarlo y volver a intentarlo.</p>}
+        </div>
+        <Button type="button" variant="outline" onClick={onCancel} className="h-9 rounded-md">Cancelar análisis</Button>
+      </div>
+      <div aria-hidden="true" className="grid gap-4 sm:grid-cols-2">
+        {FIELD_DEFINITIONS.map(({ key }) => (
+          <div key={key} className="space-y-1.5">
+            <Skeleton className="h-4 w-32 max-w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 /** Identifica los tipos admitidos por su firma binaria; el MIME del navegador no basta. */
 function detectMimeType(signature: Uint8Array): string | null {
   if (
@@ -96,10 +120,7 @@ function toDeclarationFields(data: Record<string, unknown>): DeclarationFields {
     curp_declarante: value("curp_declarante"),
     lugar_declaracion: value("lugar_declaracion"),
     fecha_declaracion: value("fecha_declaracion"),
-    tipo_declaracion:
-      type === "inicio" || type === "modificacion" || type === "conclusion"
-        ? type
-        : "",
+    tipo_declaracion: isDeclarationType(type) ? type : "",
     fecha_recepcion: value("fecha_recepcion"),
   };
 }
@@ -117,12 +138,12 @@ export function CapturaDeclaracion({ onClose }: Props) {
   const abortController = useRef<AbortController | null>(null);
   const redirectTimer = useRef<number | null>(null);
   const [file, setFile] = useState<File | null>(null);
+  const [checkingFile, setCheckingFile] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [isExtracting, setIsExtracting] = useState(false);
   const [isSlow, setIsSlow] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState<{ kind: "info" | "success" | "error"; message: string } | null>(null);
   const [fields, setFields] = useState<DeclarationFields>(EMPTY_FIELDS);
   const [stage, setStage] = useState<"upload" | "review" | "admit" | "reject" | "done">("upload");
   const [decision, setDecision] = useState<"admitted" | "rejected">("admitted");
@@ -138,6 +159,7 @@ export function CapturaDeclaracion({ onClose }: Props) {
 
   useEffect(() => {
     return () => {
+      abortController.current?.abort("unmount");
       if (redirectTimer.current !== null) {
         window.clearTimeout(redirectTimer.current);
         redirectTimer.current = null;
@@ -160,8 +182,6 @@ export function CapturaDeclaracion({ onClose }: Props) {
     if (!file) {
       throw new Error("No hay documento seleccionado.");
     }
-
-    setNotice({ kind: "info", message: "Guardando declaración…" });
 
     const form = new FormData();
     form.append("documento", file);
@@ -208,52 +228,58 @@ export function CapturaDeclaracion({ onClose }: Props) {
     const payload: unknown = await response.json().catch(() => null);
 
     if (!response.ok) {
-      setNotice({ kind: "error", message: "No fue posible guardar la declaración." });
       throw new Error(
         readApiErrorMessage(payload, "No fue posible guardar la declaración. Intenta de nuevo."),
       );
     }
 
     if (!isCreatedDeclaracionResponse(payload)) {
-      setNotice({ kind: "error", message: "La respuesta del servicio no tiene el formato esperado." });
       throw new Error("La respuesta del servicio no tiene el formato esperado.");
     }
 
-    setNotice({ kind: "success", message: "Declaración guardada correctamente." });
     return payload.id;
   }
 
   /** Valida tamaño y firma localmente para dar feedback temprano; el servidor valida de nuevo. */
   async function chooseFile(candidate?: File) {
-    if (!candidate || isExtracting) return;
+    if (!candidate || requestLock.current) return;
 
     if (candidate.size === 0) {
       setError("El archivo está vacío. Selecciona un archivo válido.");
       return;
     }
-    if (candidate.size > MAX_DOCUMENT_SIZE) {
-      setError("El archivo supera el límite de 10 MiB.");
+    if (candidate.size > MAX_DECLARATION_UPLOAD_SIZE) {
+      setError("El archivo supera el límite de 5 MiB para guardar la declaración.");
       return;
     }
 
-    const signature = new Uint8Array(await candidate.slice(0, 8).arrayBuffer());
-    const detectedMime = detectMimeType(signature);
-    if (!detectedMime) {
-      setError("Formato no admitido. Utiliza PDF, JPEG/JPG o PNG válidos.");
-      return;
-    }
-
-    const normalizedFile = candidate.type === detectedMime
-      ? candidate
-      : new File([candidate], candidate.name, {
-          type: detectedMime,
-          lastModified: candidate.lastModified,
-        });
-
-    setFile(normalizedFile);
+    requestLock.current = true;
+    setCheckingFile(true);
     setError("");
-    setFields(EMPTY_FIELDS);
-    setStage("upload");
+    try {
+      const signature = new Uint8Array(await candidate.slice(0, 8).arrayBuffer());
+      const detectedMime = detectMimeType(signature);
+      if (!detectedMime) {
+        setError("Formato no admitido. Utiliza PDF, JPEG/JPG o PNG válidos.");
+        return;
+      }
+
+      const normalizedFile = candidate.type === detectedMime
+        ? candidate
+        : new File([candidate], candidate.name, {
+            type: detectedMime,
+            lastModified: candidate.lastModified,
+          });
+
+      setFile(normalizedFile);
+      setFields(EMPTY_FIELDS);
+      setStage("upload");
+    } catch {
+      setError("No se pudo leer la constancia. Selecciónala de nuevo.");
+    } finally {
+      requestLock.current = false;
+      setCheckingFile(false);
+    }
   }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -295,9 +321,9 @@ export function CapturaDeclaracion({ onClose }: Props) {
         signal: controller.signal,
       });
       const result: unknown = await response.json().catch(() => null);
+      controller.signal.throwIfAborted();
 
       if (!response.ok) {
-      setNotice({ kind: "error", message: "No fue posible guardar la declaración." });
         const message = isRecord(result) && isRecord(result.error) &&
           typeof result.error.message === "string"
           ? result.error.message
@@ -317,6 +343,7 @@ export function CapturaDeclaracion({ onClose }: Props) {
       setFields(toDeclarationFields(result.data));
       setStage("review");
     } catch (cause) {
+      if (controller.signal.reason === "unmount") return;
       if (controller.signal.aborted) {
         setError(controller.signal.reason === "timeout"
           ? "El análisis tardó demasiado y se canceló. El documento sigue seleccionado; puedes volver a intentarlo."
@@ -335,8 +362,10 @@ export function CapturaDeclaracion({ onClose }: Props) {
       window.clearTimeout(timeout);
       abortController.current = null;
       requestLock.current = false;
-      setIsExtracting(false);
-      setIsSlow(false);
+      if (controller.signal.reason !== "unmount") {
+        setIsExtracting(false);
+        setIsSlow(false);
+      }
     }
   }
 
@@ -345,8 +374,39 @@ export function CapturaDeclaracion({ onClose }: Props) {
     abortController.current?.abort("user");
   }
 
+  async function submitDecision() {
+    if (requestLock.current) return;
+    if (stage === "reject") {
+      setDecision("rejected");
+      setStage("done");
+      return;
+    }
+
+    requestLock.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      const recordId = await persistDeclaracionToPocketBase();
+      setDecision("admitted");
+      setOperationId(recordId);
+      setStage("done");
+      scheduleRedirectToList();
+    } catch (cause) {
+      setError(cause instanceof TypeError
+        ? "No se pudo conectar con el servicio. Revisa tu conexión e inténtalo de nuevo."
+        : cause instanceof Error ? cause.message : "Ocurrió un error al guardar la declaración.");
+    } finally {
+      requestLock.current = false;
+      setSaving(false);
+    }
+  }
+
   function startNew() {
     if (requestLock.current) return;
+    if (redirectTimer.current !== null) {
+      window.clearTimeout(redirectTimer.current);
+      redirectTimer.current = null;
+    }
     setFile(null);
     setError("");
     setFields(EMPTY_FIELDS);
@@ -375,7 +435,7 @@ export function CapturaDeclaracion({ onClose }: Props) {
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white px-4 py-4 sm:px-8">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <Button type="button" variant="outline" aria-label="Volver al panel" disabled={isExtracting} onClick={onClose} className="h-10 rounded-md px-3">
+            <Button type="button" variant="outline" aria-label="Volver al listado" disabled={isExtracting || saving} onClick={onClose} className="h-10 rounded-md px-3">
               <ArrowLeft aria-hidden="true" className="size-4" /><span className="hidden sm:inline">Volver</span>
             </Button>
             <div><p className="text-xs text-slate-500">Declaraciones / Captura</p><h1 id="declaration-title" className="text-lg font-semibold">Registrar declaración</h1></div>
@@ -384,32 +444,6 @@ export function CapturaDeclaracion({ onClose }: Props) {
           {stage !== "done" && <span className="hidden text-xs text-slate-500 sm:block">Extracción asistida · revisión manual requerida</span>}
         </div>
 
-        {notice && (
-          <div className="mx-auto mt-3 max-w-5xl">
-            <section
-              role={notice.kind === "error" ? "alert" : undefined}
-              className={`rounded-md px-4 py-3 text-sm ring-1 ${
-                notice.kind === "success"
-                  ? "bg-emerald-50 text-emerald-900 ring-emerald-200"
-                  : notice.kind === "error"
-                    ? "bg-red-50 text-red-900 ring-red-200"
-                    : "bg-slate-50 text-slate-800 ring-slate-200"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <p className="min-w-0 flex-1">{notice.message}</p>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setNotice(null)}
-                  className="h-7 px-2 text-xs"
-                >
-                  Cerrar
-                </Button>
-              </div>
-            </section>
-          </div>
-        )}
       </header>
 
       <main className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-8 sm:py-8">
@@ -423,12 +457,20 @@ export function CapturaDeclaracion({ onClose }: Props) {
                 type="file"
                 accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
                 onChange={handleFileChange}
-                disabled={isExtracting}
+                disabled={checkingFile || isExtracting}
                 className="sr-only"
                 aria-label="Seleccionar constancia PDF, JPEG o PNG"
               />
 
-              {!file ? (
+              {checkingFile ? (
+                <div className="flex min-h-20 items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+                  <Skeleton className="size-11 shrink-0 rounded-lg" />
+                  <div className="space-y-2">
+                    <p role="status">Verificando la constancia…</p>
+                    <Skeleton className="h-3 w-24" />
+                  </div>
+                </div>
+              ) : !file ? (
                 <div
                   onDragOver={(event) => { event.preventDefault(); if (!isExtracting) setDragging(true); }}
                   onDragLeave={() => setDragging(false)}
@@ -439,7 +481,7 @@ export function CapturaDeclaracion({ onClose }: Props) {
                   <p className="mt-4 font-medium text-slate-800">Arrastra la constancia aquí</p>
                   <p className="mt-1 text-sm text-slate-500">o selecciona un archivo desde tu dispositivo</p>
                   <Button type="button" variant="outline" disabled={isExtracting} onClick={() => inputRef.current?.click()} className="mt-4 h-10 rounded-md px-4">Seleccionar archivo</Button>
-                  <p className="mt-4 text-xs text-slate-500">PDF, JPEG/JPG o PNG · máximo 10 MiB</p>
+                  <p className="mt-4 text-xs text-slate-500">PDF, JPEG/JPG o PNG · máximo 5 MiB</p>
                 </div>
 
               ) : (
@@ -460,19 +502,11 @@ export function CapturaDeclaracion({ onClose }: Props) {
 
               {error && <div role="alert" className="mt-4 flex gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800"><AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" /><p>{error}</p></div>}
 
-              {isExtracting && <div aria-live="polite" className="mt-4 rounded-lg border border-red-100 bg-red-50/60 p-4">
-                <div className="flex items-start gap-3">
-                  <LoaderCircle aria-hidden="true" className="mt-0.5 size-5 shrink-0 animate-spin text-[#a82732] motion-reduce:animate-none" />
-                  <div className="min-w-0 flex-1"><p className="font-medium text-slate-900">Analizando la constancia con Gemini…</p><p className="mt-1 text-sm text-slate-600">Estamos identificando los datos de la declaración. Esto puede tardar unos segundos.</p><p className="mt-2 truncate text-xs text-slate-500">Documento: {file?.name ?? "Documento seleccionado"}</p>{isSlow && <p className="mt-2 text-xs text-amber-800">El análisis está tardando más de lo habitual. Puedes cancelar y volver a intentarlo.</p>}</div>
-                  <Button type="button" variant="outline" onClick={cancelExtraction} className="h-9 shrink-0 rounded-md">Cancelar análisis</Button>
-                </div>
-
-              </div>
-}
+              {isExtracting && <DeclarationExtractionSkeleton isSlow={isSlow} onCancel={cancelExtraction} />}
 
               <div className="mt-5 flex flex-col-reverse justify-end gap-2 border-t border-slate-100 pt-5 sm:flex-row">
                 <Button type="button" variant="outline" disabled={isExtracting} onClick={onClose} className="h-10 rounded-md">Cancelar</Button>
-                <Button type="button" disabled={!file || isExtracting} onClick={() => void extract()} className="h-10 rounded-md bg-[#a82732] px-4 text-white hover:bg-[#8e202a]">{isExtracting ? "Analizando…" : "Extraer datos"}</Button>
+                <Button type="button" disabled={!file || checkingFile || isExtracting} onClick={() => void extract()} className="h-10 rounded-md bg-[#a82732] px-4 text-white hover:bg-[#8e202a]">{isExtracting ? "Analizando…" : "Extraer datos"}</Button>
               </div>
 
             </CardContent>
@@ -508,42 +542,48 @@ export function CapturaDeclaracion({ onClose }: Props) {
           </Card>
         </>}
 
-        {/* La admisión/rechazo es una simulación local; aquí no se escribe en PocketBase. */}
-        {(stage === "admit" || stage === "reject") && <Card className="mx-auto max-w-3xl rounded-xl border-0 bg-white py-0 shadow-sm ring-1 ring-slate-200/80">
-          <CardHeader className="border-b border-slate-100 px-5 py-5 sm:px-6"><CardTitle className="text-lg">{stage === "admit" ? "Confirmar admisión" : "Confirmar rechazo"}</CardTitle><p className="text-sm text-slate-600">{stage === "admit" ? "Revisa el resumen antes de confirmar. Al confirmar se guardará el registro en la plataforma." : "Confirma el rechazo de esta captura. No se guardará información."}</p></CardHeader>
-          <CardContent className="p-5 sm:p-6"><dl className="grid gap-3 sm:grid-cols-2">{reviewedEntries.map(([label, value]) => <div key={label} className="rounded-md bg-slate-50 p-3"><dt className="text-xs text-slate-500">{label}</dt><dd className="mt-1 break-words text-sm font-medium text-slate-800">{value}</dd></div>)}</dl><div className="mt-5 flex flex-col-reverse justify-end gap-2 border-t border-slate-100 pt-5 sm:flex-row"><Button type="button" variant="outline" onClick={() => setStage("review")} className="h-10 rounded-md">Volver a revisar</Button><Button type="button" onClick={async () => {
-  if (saving) return;
-  if (stage !== "admit") {
-    setDecision("rejected");
-    setStage("done");
-    return;
-  }
-
-  setSaving(true);
-  setError("");
-
-  try {
-    const recordId = await persistDeclaracionToPocketBase();
-    setDecision("admitted");
-    setOperationId(recordId);
-    setStage("done");
-    scheduleRedirectToList();
-  } catch (cause) {
-    setError(
-      cause instanceof TypeError
-        ? "No se pudo conectar con el servicio. Revisa tu conexión e inténtalo de nuevo."
-        : cause instanceof Error
-          ? cause.message
-          : "Ocurrió un error al guardar la declaración.",
-    );
-  } finally {
-    setSaving(false);
-  }
-}} className={`h-10 rounded-md px-4 text-white ${stage === "admit" ? "bg-[#a82732] hover:bg-[#8e202a]" : "bg-slate-700 hover:bg-slate-800"}`}>{stage === "admit" ? "Confirmar admisión" : "Sí, rechazar"}</Button></div></CardContent>
-        </Card>}
+        {(stage === "admit" || stage === "reject") && (
+          <Card className="mx-auto max-w-3xl rounded-xl border-0 bg-white py-0 shadow-sm ring-1 ring-slate-200/80">
+            <CardHeader className="border-b border-slate-100 px-5 py-5 sm:px-6">
+              <CardTitle className="text-lg">{stage === "admit" ? "Confirmar admisión" : "Confirmar rechazo"}</CardTitle>
+              <p className="text-sm text-slate-600">{stage === "admit" ? "Se guardarán la constancia y los datos revisados. La declaración quedará pendiente de confirmación." : "Confirma el rechazo de esta captura. No se guardará información."}</p>
+            </CardHeader>
+            <CardContent className="space-y-4 p-5 sm:p-6">
+              {saving ? (
+                <div className="space-y-3 text-sm text-slate-700">
+                  <PendingSkeleton message="Guardando declaración…" />
+                  <div aria-hidden="true" className="grid gap-3 sm:grid-cols-2">
+                    {FIELD_DEFINITIONS.map(({ key }) => (
+                      <div key={key} className="space-y-2 rounded-md bg-slate-50 p-3">
+                        <Skeleton className="h-3 w-24" />
+                        <Skeleton className="h-4 w-36 max-w-full" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <dl className="grid gap-3 sm:grid-cols-2">
+                  {reviewedEntries.map(([label, value]) => (
+                    <div key={label} className="rounded-md bg-slate-50 p-3">
+                      <dt className="text-xs text-slate-500">{label}</dt>
+                      <dd className="mt-1 break-words text-sm font-medium text-slate-800">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              {error && <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+              <div className="flex flex-col-reverse justify-end gap-2 border-t border-slate-100 pt-5 sm:flex-row">
+                <Button type="button" variant="outline" disabled={saving} onClick={() => { setError(""); setStage("review"); }} className="h-10 rounded-md">Volver a revisar</Button>
+                <Button type="button" onClick={submitDecision} disabled={saving} className={`h-10 rounded-md px-4 text-white ${stage === "admit" ? "bg-[#a82732] hover:bg-[#8e202a]" : "bg-slate-700 hover:bg-slate-800"}`}>
+                  {saving ? "Guardando…" : stage === "admit" ? "Confirmar admisión" : "Sí, rechazar"}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {stage === "done" && <Card className="mx-auto max-w-3xl rounded-xl border-0 bg-white py-0 shadow-sm ring-1 ring-slate-200/80">
-          <CardHeader className="items-center border-b border-slate-100 px-5 py-7 text-center"><span className={`mb-2 flex size-12 items-center justify-center rounded-full ${decision === "admitted" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-700"}`}>{decision === "admitted" ? <CheckCircle2 aria-hidden="true" className="size-6" /> : <X aria-hidden="true" className="size-6" />}</span><CardTitle className="text-xl">{decision === "admitted" ? "Admisión confirmada" : "Declaración rechazada"}</CardTitle><p className="max-w-xl text-sm text-slate-600">{decision === "admitted" ? <>Registro guardado. Identificador de operación: <strong>{operationId}</strong>.</> : "El flujo se marcó como rechazado. No se guardaron datos."}</p></CardHeader>
+          <CardHeader className="items-center border-b border-slate-100 px-5 py-7 text-center"><span className={`mb-2 flex size-12 items-center justify-center rounded-full ${decision === "admitted" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-700"}`}>{decision === "admitted" ? <CheckCircle2 aria-hidden="true" className="size-6" /> : <X aria-hidden="true" className="size-6" />}</span><CardTitle className="text-xl">{decision === "admitted" ? "Admisión confirmada" : "Declaración rechazada"}</CardTitle><p className="max-w-xl text-sm text-slate-600">{decision === "admitted" ? <>La declaración se guardó en estado Pendiente. Identificador del expediente: <strong>{operationId}</strong>.</> : "Se descartó la captura. No se guardaron datos."}</p></CardHeader>
           <CardContent className="p-5 sm:p-6"><h3 className="mb-3 font-semibold">{decision === "admitted" ? "Resumen de los datos aceptados" : "Resumen revisado"}</h3><dl className="grid gap-3 sm:grid-cols-2">{reviewedEntries.map(([label, value]) => <div key={label} className="rounded-md bg-slate-50 p-3"><dt className="text-xs text-slate-500">{label}</dt><dd className="mt-1 break-words text-sm font-medium text-slate-800">{value}</dd></div>)}</dl><div className="mt-5 flex flex-col-reverse justify-end gap-2 border-t border-slate-100 pt-5 sm:flex-row"><Button type="button" variant="outline" onClick={onClose} className="h-10 rounded-md">Volver al panel</Button><Button type="button" onClick={startNew} className="h-10 rounded-md bg-[#a82732] px-4 text-white hover:bg-[#8e202a]"><RotateCcw aria-hidden="true" className="size-4" /> Nueva captura</Button></div></CardContent>
         </Card>}
       </main>

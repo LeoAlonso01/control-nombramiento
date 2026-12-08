@@ -7,6 +7,7 @@ import {
 } from "../../lib/records/nombramientos.ts";
 import { hasPermission } from "../../lib/auth/authorization.ts";
 import { classifySessionState } from "../../lib/auth/session-policy.ts";
+import { listDeclaraciones, parseDeclaracionQuery } from "../../lib/records/declaraciones.ts";
 
 function fakeClient(responseOrError) {
   const calls = [];
@@ -34,7 +35,7 @@ test("paginates the list and maps only table fields", async () => {
   assert.equal(result.items[0].numero_nombramiento, "TEST-1");
   assert.equal("datos_ocr" in result.items[0], false);
   assert.equal("documento" in result.items[0], false);
-  assert.equal(client.calls[0].options.filter, 'delete_at = ""');
+  assert.equal(client.calls[0].options.filter, '(delete_at = "" || delete_at = null)');
 });
 
 test("accepts only the allowlisted filters and validates pagination parameters", async () => {
@@ -46,6 +47,26 @@ test("accepts only the allowlisted filters and validates pagination parameters",
   assert.match(client.calls[0].options.filter, /periodo_correspondiente = "2025-2026"/);
   for (const params of ["page=0", "perPage=101", "perPage=0", "unexpected=x", "estado_proceso=otro", "page=1&page=2", "periodo_correspondiente=x%22%20%7C%7C%20true"]) {
     assert.throws(() => parseNombramientoQuery(new URLSearchParams(params)), NombramientoQueryError);
+  }
+});
+
+test("both lists expose document availability only to roles that can read the original", async () => {
+  const page = {
+    items: [{ id: "con-adjunto", documento: "original.pdf" }, { id: "sin-adjunto", documento: "" }],
+    page: 1, perPage: 20, totalItems: 2, totalPages: 1,
+  };
+  const client = { collection: () => ({ getList: async () => page }) };
+  const params = new URLSearchParams();
+
+  for (const role of ["admin", "capturista", "auditor"]) {
+    const lists = await Promise.all([
+      listNombramientos(client, parseNombramientoQuery(params), role),
+      listDeclaraciones(client, parseDeclaracionQuery(params), role),
+    ]);
+    for (const list of lists) {
+      assert.deepEqual(list.items.map((item) => item.tiene_documento), [role !== "auditor", false]);
+      assert.equal(list.items.some((item) => "documento" in item), false);
+    }
   }
 });
 

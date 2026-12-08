@@ -1,5 +1,7 @@
-import type { AppRole } from "../auth/authorization.ts";
+import { hasPermission, type AppRole } from "../auth/authorization.ts";
+import { recordDocumentName } from "./document-name.ts";
 import { projectDeclaracion, type DeclaracionDTO } from "./projections.ts";
+import { ACTIVE_RECORDS_FILTER, RECORDS_RECEIPT_ORDER } from "./receipt-list.ts";
 
 /**
  * Contrato provisional basado en pb_schema.json.
@@ -35,7 +37,7 @@ export type DeclaracionFilters = {
 };
 
 export type DeclaracionPage = {
-  items: DeclaracionDTO[];
+  items: (DeclaracionDTO & { tiene_documento: boolean })[];
   page: number;
   perPage: number;
   totalItems: number;
@@ -138,7 +140,7 @@ export async function listDeclaraciones(
   query: ReturnType<typeof parseDeclaracionQuery>,
   role: AppRole,
 ): Promise<DeclaracionPage> {
-  const clauses = ['(delete_at = "" || delete_at = null)'];
+  const clauses = [ACTIVE_RECORDS_FILTER];
 
   if (query.filters.estado_proceso) {
     clauses.push(
@@ -163,10 +165,14 @@ export async function listDeclaraciones(
     .getList<Record<string, unknown>>(
       query.page,
       query.perPage,
-      { filter: clauses.join(" && "), sort: "-fecha_recepcion,-id" },
+      { filter: clauses.join(" && "), sort: RECORDS_RECEIPT_ORDER },
     );
 
-  const items = result.items.map((record) => projectDeclaracion(role, record));
+  const canReadDocument = hasPermission(role, "declaraciones", "read_document");
+  const items = result.items.map((record) => ({
+    ...projectDeclaracion(role, record),
+    tiene_documento: canReadDocument && recordDocumentName(record.documento) !== null,
+  }));
   return {
     items,
     page: result.page,

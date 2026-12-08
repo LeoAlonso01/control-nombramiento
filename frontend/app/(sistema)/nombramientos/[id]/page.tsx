@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { DataState } from "@/components/data-state";
 import { NombramientoDetail } from "@/app/(sistema)/nombramientos/[id]/nombramiento-detail";
 
 type PageProps = {
@@ -13,7 +14,7 @@ async function ContenidoNombramiento({
 
   return (
     <section className="overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-slate-200/80">
-      <NombramientoDetail id={id} />
+      <NombramientoDetail key={id} id={id} />
     </section>
   );
 }
@@ -42,9 +43,9 @@ export default function NombramientoDetallePage({
       <div className="mx-auto max-w-[1440px] px-5 py-6 sm:px-8 sm:py-8 lg:px-10">
         <Suspense
           fallback={
-            <div className="rounded-xl bg-white p-6 text-sm text-slate-500">
-              Cargando nombramiento...
-            </div>
+            <section className="rounded-xl bg-white shadow-sm ring-1 ring-slate-200/80">
+              <DataState state="loading" message="Cargando nombramiento…" />
+            </section>
           }
         >
           <ContenidoNombramiento params={params} />

@@ -1,8 +1,8 @@
 
 import Link from "next/link";
-import { DeclaracionEdit } from "./declaracion-edit"
+import { DeclaracionEdit } from "./declaracion-edit";
 import { Suspense } from "react";
-import { DataState } from "@/components/data-state";
+import { ModuleLoader } from "@/app/module-loader";
 
 type PageProps = {
   params: Promise<{ id: string }>;
@@ -32,18 +32,18 @@ async function ContenidoEditarDeclaracion({
           </div>
 
           <Link
-            href={`/declaraciones/${id}`}
+            href="/declaraciones"
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
           >
             <span aria-hidden="true">←</span>
-            Volver al detalle
+            Volver al listado
           </Link>
         </div>
       </header>
 
       <div className="mx-auto max-w-[1440px] px-5 py-6 sm:px-8 sm:py-8 lg:px-10">
         <section className="overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-slate-200/80">
-          <DeclaracionEdit id={id} />
+          <DeclaracionEdit key={id} id={id} />
         </section>
       </div>
     </>
@@ -55,11 +55,7 @@ export default function EditarDeclaracionPage({
 }: PageProps) {
   return (
     <Suspense
-      fallback={
-        <div className="mx-auto max-w-[1440px] px-5 py-6 text-sm text-slate-500">
-          Cargando formulario de edición...
-        </div>
-      }
+      fallback={<ModuleLoader message="Cargando formulario de edición…" />}
     >
       <ContenidoEditarDeclaracion params={params} />
     </Suspense>

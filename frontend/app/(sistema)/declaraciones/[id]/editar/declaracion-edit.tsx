@@ -5,12 +5,16 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAppRole } from "@/app/app-shell";
+import { DataState } from "@/components/data-state";
+import { PendingSkeleton } from "@/components/ui/skeleton";
 import { hasPermission } from "@/lib/auth/authorization";
+import { recordCalendarDay } from "@/lib/records/calendar-day";
 import {
   DECLARATION_TYPES,
   DECLARATION_TYPE_LABELS,
 } from "@/lib/records/contracts";
 import type { DeclaracionDTO } from "@/lib/records/projections";
+import { canTransitionExpediente } from "@/lib/records/workflow";
 
 type Props = { id: string };
 
@@ -23,6 +27,7 @@ type Fields = {
   fecha_recepcion: string;
   periodo_correspondiente: string;
   observaciones: string;
+  estado_proceso: string;
 };
 
 const EMPTY: Fields = {
@@ -34,13 +39,10 @@ const EMPTY: Fields = {
   fecha_recepcion: "",
   periodo_correspondiente: "",
   observaciones: "",
+  estado_proceso: "",
 };
 
 const FINAL_STATES = ["confirmado", "rechazado"];
-
-function dateInput(value: string | null | undefined) {
-  return value?.slice(0, 10) ?? "";
-}
 
 function toFields(data: DeclaracionDTO): Fields {
   return {
@@ -50,10 +52,11 @@ function toFields(data: DeclaracionDTO): Fields {
         ? data.curp_declarante ?? ""
         : "",
     lugar_declaracion: data.lugar_declaracion ?? "",
-    fecha: dateInput(data.fecha),
+    fecha: recordCalendarDay(data.fecha) ?? "",
     tipo_declaracion: data.tipo_declaracion ?? "",
-    fecha_recepcion: dateInput(data.fecha_recepcion),
+    fecha_recepcion: recordCalendarDay(data.fecha_recepcion) ?? "",
     periodo_correspondiente: data.periodo_correspondiente ?? "",
+    estado_proceso: data.estado_proceso ?? "",
     observaciones:
       "observaciones" in data
         ? data.observaciones ?? ""
@@ -91,7 +94,6 @@ export function DeclaracionEdit({ id }: Props) {
 
   const [fields, setFields] = useState<Fields>(EMPTY);
   const [original, setOriginal] = useState<Fields>(EMPTY);
-  const [estado, setEstado] = useState("");
   const [recordRole, setRecordRole] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -103,16 +105,15 @@ export function DeclaracionEdit({ id }: Props) {
     role != null &&
     hasPermission(role, "declaraciones", "correct");
 
+  const estado = original.estado_proceso;
   const isFinal = FINAL_STATES.includes(estado);
+  const canConfirm = role != null && recordRole === "admin" &&
+    hasPermission(role, "declaraciones", "confirm") && canTransitionExpediente(estado, "confirmado");
 
   useEffect(() => {
     const controller = new AbortController();
 
     async function load() {
-      setLoading(true);
-      setError("");
-      setSuccess("");
-
       try {
         const response = await fetch(
           `/api/declaraciones/${encodeURIComponent(id)}`,
@@ -139,7 +140,6 @@ export function DeclaracionEdit({ id }: Props) {
           const initial = toFields(record);
           setFields(initial);
           setOriginal(initial);
-          setEstado(record.estado_proceso ?? "");
           setRecordRole(record.role);
         }
       } catch (cause) {
@@ -168,7 +168,7 @@ export function DeclaracionEdit({ id }: Props) {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (savingLock.current || !canEdit || isFinal || loading) return;
+    if (savingLock.current || !canEdit || isFinal || loading || success) return;
 
     if (recordRole === "auditor") {
       setError("No tienes permiso para modificar esta declaración.");
@@ -211,7 +211,7 @@ export function DeclaracionEdit({ id }: Props) {
         );
       }
 
-      setSuccess("Declaración actualizada correctamente.");
+      setSuccess(changes.estado_proceso === "confirmado" ? "Declaración confirmada correctamente." : "Declaración actualizada correctamente.");
       router.refresh();
       router.push(`/declaraciones/${encodeURIComponent(id)}`);
     } catch (cause) {
@@ -227,7 +227,7 @@ export function DeclaracionEdit({ id }: Props) {
   }
 
   if (loading) {
-    return <p className="p-6 text-sm text-slate-500">Cargando declaración...</p>;
+    return <DataState state="loading" message="Cargando edición de declaración…" />;
   }
 
   if (!canEdit || recordRole === "auditor") {
@@ -272,7 +272,7 @@ export function DeclaracionEdit({ id }: Props) {
         </div>
       )}
 
-      <fieldset disabled={saving || isFinal} className="space-y-5">
+      <fieldset disabled={saving || isFinal || Boolean(success)} className="space-y-5">
         <div className="grid gap-5 sm:grid-cols-2">
           {fieldsConfig.map(({ key, label, type }) => (
             <div key={key}>
@@ -309,6 +309,27 @@ export function DeclaracionEdit({ id }: Props) {
             </select>
           </div>
 
+          <div>
+            {canConfirm ? (
+              <>
+                <label htmlFor="estado_proceso" className="text-sm font-medium text-slate-700">Estado</label>
+                <select
+                  id="estado_proceso"
+                  aria-describedby="estado_proceso_ayuda"
+                  value={fields.estado_proceso}
+                  onChange={(event) => updateField("estado_proceso", event.target.value)}
+                  className={inputClass}
+                >
+                  <option value={estado}>{estado === "pendiente" ? "Pendiente" : "Revisión manual"}</option>
+                  <option value="confirmado">Confirmado</option>
+                </select>
+                <p id="estado_proceso_ayuda" className="mt-1 text-xs text-slate-500">Al guardar como Confirmada, la declaración dejará de admitir correcciones.</p>
+              </>
+            ) : (
+              <p className="text-sm text-slate-700">Estado <span className="capitalize">{estado.replaceAll("_", " ") || "sin definir"}</span></p>
+            )}
+          </div>
+
           <div className="sm:col-span-2">
             <label htmlFor="observaciones" className="text-sm font-medium text-slate-700">
               Observaciones
@@ -326,17 +347,17 @@ export function DeclaracionEdit({ id }: Props) {
 
       <div className="flex flex-col-reverse justify-end gap-3 border-t border-slate-100 pt-5 sm:flex-row">
         <Link
-          href={`/declaraciones/${id}`}
+          href="/declaraciones"
           className="inline-flex h-10 items-center justify-center rounded-md border border-slate-300 px-5 text-sm font-medium text-slate-700 hover:bg-slate-50"
         >
           Cancelar
         </Link>
         <button
           type="submit"
-          disabled={saving || isFinal}
+          disabled={saving || isFinal || Boolean(success)}
           className="h-10 rounded-md bg-[#a82732] px-5 text-sm font-medium text-white hover:bg-[#8e202a] disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {saving ? "Guardando..." : "Guardar cambios"}
+          {saving ? <PendingSkeleton message="Guardando…" /> : "Guardar cambios"}
         </button>
       </div>
     </form>

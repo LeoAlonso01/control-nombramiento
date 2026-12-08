@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { DataState } from "@/components/data-state";
+import { recordCalendarDay } from "@/lib/records/calendar-day";
 import type { NombramientoDTO } from "@/lib/records/projections";
 
 type ApiError = { error?: unknown };
@@ -14,10 +15,6 @@ export function NombramientoDetail({ id }: { id: string }) {
   
 useEffect(() => {
   const controller = new AbortController();
-
-  setLoading(true);
-  setFailed(false);
-  setData(null);
 
   async function cargarDetalle() {
     try {
@@ -122,11 +119,11 @@ useEffect(() => {
         </div>
         <div>
           <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Fecha de recepción</dt>
-          <dd className="mt-1 text-sm text-slate-900">{data.fecha_recepcion ?? "—"}</dd>
+          <dd className="mt-1 text-sm text-slate-900">{recordCalendarDay(data.fecha_recepcion) ?? "—"}</dd>
         </div>
         <div>
           <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Fecha de inicio</dt>
-          <dd className="mt-1 text-sm text-slate-900">{data.fecha_nombramiento ?? "—"}</dd>
+          <dd className="mt-1 text-sm text-slate-900">{recordCalendarDay(data.fecha_nombramiento) ?? "—"}</dd>
         </div>
         <div>
           <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Periodo</dt>

@@ -75,7 +75,7 @@ test("auditor appointment DTO includes identity and status without OCR, CURP, or
   }
 });
 
-test("admin and capturista appointment DTOs are discriminated and omit file locations", () => {
+test("admin and capturista appointment DTOs follow their approved projections and omit file locations", () => {
   for (const role of ["admin", "capturista"]) {
     const dto = projectNombramiento(role, {
       id: "fake-appointment-id", estado_proceso: "pendiente",
@@ -83,7 +83,11 @@ test("admin and capturista appointment DTOs are discriminated and omit file loca
       fileToken: "fake-file-token", url: "https://example.invalid/file",
     });
     assert.equal(dto.role, role);
-    assert.deepEqual(dto.datos_ocr, { propuesta: "OCR sintético" });
+    if (role === "admin") {
+      assert.equal(Object.hasOwn(dto, "datos_ocr"), false);
+    } else {
+      assert.deepEqual(dto.datos_ocr, { propuesta: "OCR sintético" });
+    }
     for (const forbidden of ["documento", "fileToken", "url"]) assert.equal(Object.hasOwn(dto, forbidden), false);
   }
 });
@@ -152,7 +156,23 @@ test("confirm and reject require admin and a transition allowed from the current
   );
   assert.deepEqual(
     await authorizeRecordOperation(authenticated("admin"), "nombramientos", "confirm", "fake-id", await load("pendiente")),
+    { allowed: true, recordId: "fake-id" },
+  );
+  assert.deepEqual(
+    await authorizeRecordOperation(authenticated("admin"), "declaraciones", "confirm", "fake-id", await load("pendiente")),
+    { allowed: true, recordId: "fake-id" },
+  );
+  assert.deepEqual(
+    await authorizeRecordOperation(authenticated("admin"), "declaraciones", "confirm", "fake-id", await load("error")),
     { allowed: false, reason: "invalid_state" },
+  );
+  assert.deepEqual(
+    await authorizeRecordOperation(authenticated("capturista"), "declaraciones", "confirm", "fake-id", await load("pendiente")),
+    { allowed: false, reason: "forbidden" },
+  );
+  assert.deepEqual(
+    await authorizeRecordOperation(authenticated("capturista"), "nombramientos", "confirm", "fake-id", await load("pendiente")),
+    { allowed: false, reason: "forbidden" },
   );
   assert.deepEqual(
     await authorizeRecordOperation(authenticated("capturista"), "nombramientos", "confirm", "fake-id", await load("revision_manual")),

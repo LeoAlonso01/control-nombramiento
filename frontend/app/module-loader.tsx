@@ -1,13 +1,17 @@
-import { LoaderCircle } from "lucide-react";
+import { DataState } from "@/components/data-state";
+import { Skeleton } from "@/components/ui/skeleton";
 
 /** Indicador visual para navegación y cargas de datos reales. */
 export function ModuleLoader({ message = "Preparando el módulo…" }: { message?: string }) {
   return (
-    <div role="status" aria-live="polite" aria-atomic="true" className="flex min-h-[52vh] items-center justify-center px-5 py-10">
-      <div className="flex items-center gap-3 rounded-xl bg-white px-5 py-4 text-sm font-medium text-slate-700 shadow-sm ring-1 ring-slate-200/80">
-        <LoaderCircle aria-hidden="true" className="size-5 animate-spin text-[#a82732] motion-reduce:animate-none" />
-        <span>{message}</span>
+    <div className="mx-auto min-h-[52vh] w-full max-w-[1440px] space-y-6 px-5 py-6 sm:px-8 sm:py-8">
+      <div aria-hidden="true" className="space-y-3">
+        <Skeleton className="h-6 w-48 max-w-full" />
+        <Skeleton className="h-3 w-72 max-w-full" />
       </div>
+      <section className="rounded-xl bg-white shadow-sm ring-1 ring-slate-200/80">
+        <DataState state="loading" message={message} />
+      </section>
     </div>
   );
 }

@@ -10,7 +10,7 @@ export const EXPEDIENTE_STATES = [
 export type ExpedienteState = (typeof EXPEDIENTE_STATES)[number];
 
 const ALLOWED_TRANSITIONS: Record<ExpedienteState, readonly ExpedienteState[]> = {
-  pendiente: ["procesando"],
+  pendiente: ["procesando", "confirmado"],
   procesando: ["revision_manual", "error"],
   revision_manual: ["confirmado", "rechazado"],
   confirmado: [],
@@ -18,10 +18,14 @@ const ALLOWED_TRANSITIONS: Record<ExpedienteState, readonly ExpedienteState[]> =
   rechazado: [],
 };
 
+export function isExpedienteState(value: unknown): value is ExpedienteState {
+  return typeof value === "string" && Object.hasOwn(ALLOWED_TRANSITIONS, value);
+}
+
 /** Contrato puro de transiciones; debe validarse en servidor antes de persistir. */
 export function canTransitionExpediente(
-  from: ExpedienteState,
+  from: unknown,
   to: ExpedienteState,
 ): boolean {
-  return ALLOWED_TRANSITIONS[from].includes(to);
+  return isExpedienteState(from) && ALLOWED_TRANSITIONS[from].includes(to);
 }

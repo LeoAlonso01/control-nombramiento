@@ -155,7 +155,7 @@ test("expediente transitions allow review, final decisions, and error retries on
   assert.equal(canTransitionExpediente("revision_manual", "confirmado"), true);
   assert.equal(canTransitionExpediente("revision_manual", "rechazado"), true);
 
-  assert.equal(canTransitionExpediente("pendiente", "confirmado"), false);
+  assert.equal(canTransitionExpediente("pendiente", "confirmado"), true);
   assert.equal(canTransitionExpediente("revision_manual", "procesando"), false);
   assert.equal(canTransitionExpediente("confirmado", "rechazado"), false);
   assert.equal(canTransitionExpediente("rechazado", "procesando"), false);

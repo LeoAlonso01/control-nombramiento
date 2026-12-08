@@ -13,6 +13,7 @@ import {
 import { isDeclarationType, isValidIsoDate } from "@/lib/records/contracts";
 import {
   hasMatchingDocumentSignature,
+  MAX_DECLARATION_UPLOAD_SIZE,
   validateDocumentMetadata,
 } from "@/lib/files/document-validation";
 import { projectDeclaracion } from "@/lib/records/projections";
@@ -83,8 +84,6 @@ export async function GET(request: Request) {
 type CreatedDeclaracionResponse = {
   id: string;
 };
-
-const MAX_POCKETBASE_DOCUMENT_SIZE = 5 * 1024 * 1024;
 
 function readText(form: FormData, key: string): string | null {
   const value = form.get(key);
@@ -188,7 +187,7 @@ export async function POST(request: Request) {
 
     const documento = readFile(form, "documento");
     if (documento) {
-      if (documento.size > MAX_POCKETBASE_DOCUMENT_SIZE) {
+      if (documento.size > MAX_DECLARATION_UPLOAD_SIZE) {
         return noStoreJson(
           {
             error:

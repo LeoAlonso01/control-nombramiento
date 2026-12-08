@@ -81,17 +81,22 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
 
     const payload = body as NombramientoPatchBody;
+    const confirming = Object.hasOwn(payload, "estado_proceso");
+    if (confirming && payload.estado_proceso !== "confirmado") {
+      return noStoreJson({ error: "El único cambio de estado disponible es confirmar el nombramiento." }, 400);
+    }
 
     const authz = await authorizeRecordOperation(
       sessionContext.session,
       "nombramientos",
-      "correct",
+      confirming ? "confirm" : "correct",
       id,
       async (recordId) => {
         try {
           const record = await sessionContext.pocketBase
             .collection("nombramientos")
             .getOne<Record<string, unknown>>(recordId);
+          if (typeof record.delete_at === "string" && record.delete_at.trim()) return null;
           return { id: recordId, estado: record.estado_proceso };
         } catch (inner) {
           if (inner instanceof ClientResponseError && inner.status === 404) return null;
@@ -108,7 +113,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         return noStoreJson({ error: "Se requiere una sesión activa." }, 401);
       }
       if (authz.reason === "forbidden") {
-        return noStoreJson({ error: "No tienes permiso para editar nombramientos." }, 403);
+        return noStoreJson({ error: confirming ? "No tienes permiso para confirmar nombramientos." : "No tienes permiso para editar nombramientos." }, 403);
       }
       if (authz.reason === "invalid_state" || authz.reason === "final_state") {
         return noStoreJson({ error: "El estado del expediente no permite esta operación." }, 409);
@@ -136,17 +141,14 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     const periodo = normalizeText(payload.periodo_correspondiente, 40);
     if (periodo !== null) updateData.periodo_correspondiente = periodo;
 
-    const estado = normalizeText(payload.estado_proceso, 40);
-    if (estado !== null) updateData.estado_proceso = estado;
+    if (confirming) updateData.estado_proceso = "confirmado";
 
     const observaciones = normalizeText(payload.observaciones, 10_000);
     if (observaciones !== null) updateData.observaciones = observaciones;
 
-    await sessionContext.pocketBase.collection("nombramientos").update(id, updateData);
-
     const record = await sessionContext.pocketBase
       .collection("nombramientos")
-      .getOne<Record<string, unknown>>(id);
+      .update<Record<string, unknown>>(id, updateData);
 
     const dto = projectNombramiento(role, record);
     const response = noStoreJson(dto);
@@ -158,6 +160,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   } catch (error) {
     if (error instanceof ClientResponseError && error.status === 404) {
       return noStoreJson({ error: "No se encontró el nombramiento." }, 404);
+    }
+    if (error instanceof ClientResponseError && error.status === 403) {
+      return noStoreJson({ error: "PocketBase denegó el permiso para guardar el nombramiento." }, 403);
+    }
+    if (error instanceof ClientResponseError && error.status === 400) {
+      return noStoreJson({ error: "PocketBase rechazó los datos o el estado del nombramiento." }, 400);
     }
 
     if (error instanceof TypeError && error.message === "invalid_body") {

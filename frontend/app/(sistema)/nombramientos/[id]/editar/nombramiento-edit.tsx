@@ -4,10 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { PendingSkeleton } from "@/components/ui/skeleton";
 import { DataState } from "@/components/data-state";
 import { hasPermission } from "@/lib/auth/authorization";
 import { useAppRole } from "@/app/app-shell";
+import { recordCalendarDay } from "@/lib/records/calendar-day";
 import type { NombramientoDTO } from "@/lib/records/projections";
+import { canTransitionExpediente } from "@/lib/records/workflow";
 
 type ApiError = { error?: unknown };
 
@@ -21,6 +24,8 @@ type EditableFields = {
   estado_proceso: string;
   observaciones: string;
 };
+
+const DATE_FIELDS = ["fecha_recepcion", "fecha_nombramiento"] as const;
 
 function asText(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -62,23 +67,25 @@ export function NombramientoEdit({ id }: { id: string }) {
         return response.json() as Promise<NombramientoDTO>;
       })
       .then((dto) => {
+        if (controller.signal.aborted) return;
         setData(dto);
         setFields({
           numero_nombramiento: dto.numero_nombramiento ?? "",
           nombre_funcionario: dto.nombre_funcionario ?? "",
           cargo: dto.cargo ?? "",
-          fecha_recepcion: dto.fecha_recepcion ?? "",
-          fecha_nombramiento: dto.fecha_nombramiento ?? "",
+          fecha_recepcion: recordCalendarDay(dto.fecha_recepcion) ?? "",
+          fecha_nombramiento: recordCalendarDay(dto.fecha_nombramiento) ?? "",
           periodo_correspondiente: dto.periodo_correspondiente ?? "",
           estado_proceso: dto.estado_proceso ?? "",
           observaciones: "observaciones" in dto ? dto.observaciones ?? "" : "",
         });
       })
-      .catch((error: unknown) => {
-        if (error instanceof Error && error.name === "AbortError") return;
-        setFailed(true);
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
 
     return () => controller.abort();
   }, [id]);
@@ -94,7 +101,15 @@ export function NombramientoEdit({ id }: { id: string }) {
   }
 
   async function submit() {
-    if (!fields || saving) return;
+    if (!data || !fields || saving || notice?.kind === "success") return;
+    const changes: Partial<EditableFields> = { ...fields };
+    const confirming = fields.estado_proceso !== (data.estado_proceso ?? "");
+    if (!confirming) delete changes.estado_proceso;
+    for (const field of DATE_FIELDS) {
+      if (fields[field] === (recordCalendarDay(data[field]) ?? "")) {
+        delete changes[field];
+      }
+    }
     setSaving(true);
     setNotice({ kind: "info", message: "Guardando cambios…" });
 
@@ -103,7 +118,7 @@ export function NombramientoEdit({ id }: { id: string }) {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
-        body: JSON.stringify(fields),
+        body: JSON.stringify(changes),
       });
 
       const payload: unknown = await response.json().catch(() => null);
@@ -112,7 +127,7 @@ export function NombramientoEdit({ id }: { id: string }) {
       }
 
       // Refresca el detalle en pantalla para la siguiente vista.
-      setNotice({ kind: "success", message: "Cambios guardados correctamente." });
+      setNotice({ kind: "success", message: confirming ? "Nombramiento confirmado correctamente." : "Cambios guardados correctamente." });
       scheduleRedirectToDetail();
     } catch (cause) {
       setNotice({ kind: "error", message: cause instanceof Error ? cause.message : "No fue posible guardar los cambios." });
@@ -141,6 +156,9 @@ export function NombramientoEdit({ id }: { id: string }) {
       />
     );
   }
+
+  const canConfirm = hasPermission(role, "nombramientos", "confirm") && canTransitionExpediente(data.estado_proceso, "confirmado");
+  const currentState = data.estado_proceso?.replaceAll("_", " ") || "Sin estado";
 
   return (
     <div className="px-5 py-6 sm:px-6">
@@ -204,7 +222,7 @@ export function NombramientoEdit({ id }: { id: string }) {
           />
         </div>
         <div>
-          <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="fecha_recepcion">Fecha recepción</label>
+          <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="fecha_recepcion">Fecha de recepción</label>
           <input
             id="fecha_recepcion"
             type="date"
@@ -214,7 +232,7 @@ export function NombramientoEdit({ id }: { id: string }) {
           />
         </div>
         <div>
-          <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="fecha_nombramiento">Fecha nombramiento</label>
+          <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="fecha_nombramiento">Fecha de inicio</label>
           <input
             id="fecha_nombramiento"
             type="date"
@@ -224,14 +242,25 @@ export function NombramientoEdit({ id }: { id: string }) {
           />
         </div>
         <div className="sm:col-span-2">
-          <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="estado_proceso">Estado</label>
-          <input
-            id="estado_proceso"
-            value={fields.estado_proceso}
-            onChange={(e) => setFields((v) => v ? ({ ...v, estado_proceso: asText(e.target.value) }) : v)}
-            className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm outline-none focus:border-red-700 focus:ring-2 focus:ring-red-700/15"
-          />
-          <p className="mt-1 text-xs text-slate-500">Debe coincidir con los valores configurados en PocketBase.</p>
+          {canConfirm ? (
+            <>
+              <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="estado_proceso">Estado</label>
+              <select
+                id="estado_proceso"
+                aria-describedby="estado_proceso_ayuda"
+                value={fields.estado_proceso}
+                disabled={saving || notice?.kind === "success"}
+                onChange={(e) => setFields((v) => v ? ({ ...v, estado_proceso: e.target.value }) : v)}
+                className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm outline-none focus:border-red-700 focus:ring-2 focus:ring-red-700/15"
+              >
+                <option value={data.estado_proceso ?? ""}>{data.estado_proceso === "pendiente" ? "Pendiente" : "Revisión manual"}</option>
+                <option value="confirmado">Confirmado</option>
+              </select>
+              <p id="estado_proceso_ayuda" className="mt-1 text-xs text-slate-500">Al guardar como Confirmado, el nombramiento dejará de admitir correcciones.</p>
+            </>
+          ) : (
+            <p className="text-sm text-slate-700">Estado: <span className="capitalize">{currentState}</span></p>
+          )}
         </div>
         <div className="sm:col-span-2">
           <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="observaciones">Observaciones</label>
@@ -246,11 +275,11 @@ export function NombramientoEdit({ id }: { id: string }) {
       </div>
 
       <div className="mt-6 flex flex-col-reverse justify-between gap-2 border-t border-slate-100 pt-5 sm:flex-row">
-        <Link href={`/nombramientos/${id}`} className="text-sm font-medium text-slate-700 underline underline-offset-4 hover:text-slate-900">
+        <Link href="/nombramientos" className="text-sm font-medium text-slate-700 underline underline-offset-4 hover:text-slate-900">
           Cancelar
         </Link>
-        <Button type="button" disabled={saving} onClick={submit} className="h-10 rounded-md bg-[#a82732] px-4 text-white hover:bg-[#8e202a]">
-          {saving ? "Guardando…" : "Guardar cambios"}
+        <Button type="button" disabled={saving || notice?.kind === "success"} onClick={submit} className="h-10 rounded-md bg-[#a82732] px-4 text-white hover:bg-[#8e202a]">
+          {saving ? <PendingSkeleton message="Guardando…" /> : "Guardar cambios"}
         </Button>
       </div>
     </div>

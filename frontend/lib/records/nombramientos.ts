@@ -1,5 +1,7 @@
-import type { AppRole } from "../auth/authorization.ts";
+import { hasPermission, type AppRole } from "../auth/authorization.ts";
+import { recordDocumentName } from "./document-name.ts";
 import { projectNombramiento, type NombramientoDTO } from "./projections.ts";
+import { ACTIVE_RECORDS_FILTER, RECORDS_RECEIPT_ORDER } from "./receipt-list.ts";
 
 /**
  * Contrato provisional basado en frontend/docs/pocketbase/pb_schema_current.json.
@@ -22,7 +24,7 @@ export type NombramientoFilters = {
 };
 
 export type NombramientoPage = {
-  items: NombramientoDTO[];
+  items: (NombramientoDTO & { tiene_documento: boolean })[];
   page: number;
   perPage: number;
   totalItems: number;
@@ -89,7 +91,7 @@ export async function listNombramientos(
   query: ReturnType<typeof parseNombramientoQuery>,
   role: AppRole,
 ): Promise<NombramientoPage> {
-  const clauses = ['(delete_at = "" || delete_at = null)'];
+  const clauses = [ACTIVE_RECORDS_FILTER];
   if (query.filters.estado_proceso) {
     clauses.push(`estado_proceso = "${escapeFilter(query.filters.estado_proceso)}"`);
   }
@@ -99,8 +101,12 @@ export async function listNombramientos(
   const result = await client.collection("nombramientos").getList<Record<string, unknown>>(
     query.page,
     query.perPage,
-    { filter: clauses.join(" && "), sort: "-fecha_recepcion,-id" },
+    { filter: clauses.join(" && "), sort: RECORDS_RECEIPT_ORDER },
   );
-  const items = result.items.map((record) => projectNombramiento(role, record));
+  const canReadDocument = hasPermission(role, "nombramientos", "read_document");
+  const items = result.items.map((record) => ({
+    ...projectNombramiento(role, record),
+    tiene_documento: canReadDocument && recordDocumentName(record.documento) !== null,
+  }));
   return { items, page: result.page, perPage: result.perPage, totalItems: result.totalItems, totalPages: result.totalPages };
 }
